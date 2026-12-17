@@ -14,8 +14,8 @@ spec:
     spec:
       containers:
         - name: frontend
-          image: stayflow-frontend:latest
-          imagePullPolicy: IfNotPresent
+          image: ghcr.io/adithyan12789/stayflow-frontend:latest
+          imagePullPolicy: Always
           ports:
             - containerPort: 80
 ---
