@@ -29,8 +29,8 @@ jobs:
           file: backend/Dockerfile
           push: true
           tags: |
-            ghcr.io/${{ github.repository_owner }}/stayflow-backend:latest
-            ghcr.io/${{ github.repository_owner }}/stayflow-backend:${{ github.sha }}
+            ghcr.io/adithyan12789/stayflow-backend:latest
+            ghcr.io/adithyan12789/stayflow-backend:${{ github.sha }}
 
       - name: Build and push frontend
         uses: docker/build-push-action@v6
@@ -39,5 +39,5 @@ jobs:
           file: frontend/Dockerfile
           push: true
           tags: |
-            ghcr.io/${{ github.repository_owner }}/stayflow-frontend:latest
-            ghcr.io/${{ github.repository_owner }}/stayflow-frontend:${{ github.sha }}
+            ghcr.io/adithyan12789/stayflow-frontend:latest
+            ghcr.io/adithyan12789/stayflow-frontend:${{ github.sha }}
