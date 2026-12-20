@@ -9,12 +9,11 @@ describe("Razorpay helpers", () => {
   });
 
   it("verifies the Razorpay order/payment signature", () => {
-    const secret = process.env.RAZORPAY_KEY_SECRET;
-    if (!secret) throw new Error("Razorpay test credentials are not configured");
+    const secret = "unit-test-secret-not-a-credential";
     const orderId = "order_test_123";
     const paymentId = "pay_test_123";
     const signature = crypto.createHmac("sha256", secret).update(`${orderId}|${paymentId}`).digest("hex");
-    expect(verifyRazorpayPaymentSignature(orderId, paymentId, signature)).toBe(true);
-    expect(verifyRazorpayPaymentSignature(orderId, paymentId, `${signature.slice(0, -1)}0`)).toBe(false);
+    expect(verifyRazorpayPaymentSignature(orderId, paymentId, signature, secret)).toBe(true);
+    expect(verifyRazorpayPaymentSignature(orderId, paymentId, `${signature.slice(0, -1)}0`, secret)).toBe(false);
   });
 });

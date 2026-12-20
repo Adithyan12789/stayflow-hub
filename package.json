@@ -7,9 +7,12 @@
     "dev": "concurrently \"npm --prefix backend run dev\" \"npm --prefix frontend run dev\"",
     "dev:frontend": "npm --prefix frontend run dev",
     "dev:backend": "npm --prefix backend run dev",
-    "build": "npm --prefix backend run build && npm --prefix frontend run build",
-    "build:frontend": "npm --prefix frontend run build",
+    "build": "npm --prefix backend run build && npm --prefix frontend run build:check",
+    "build:frontend": "npm --prefix frontend run build:check",
     "build:backend": "npm --prefix backend run build",
+    "typecheck": "npm --prefix backend run typecheck && npm --prefix frontend run typecheck",
+    "lint": "npm --prefix backend run lint",
+    "test": "npm --prefix backend run test:ci",
     "install:all": "npm --prefix backend install && npm --prefix frontend install"
   },
   "devDependencies": {

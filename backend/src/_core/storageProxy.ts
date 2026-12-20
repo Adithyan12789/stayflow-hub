@@ -1,17 +1,15 @@
-import type { Express } from "express";
+import type { FastifyInstance } from "fastify";
 import { ENV } from "./env";
 
-export function registerStorageProxy(app: Express) {
-  app.get("/manus-storage/*", async (req, res) => {
-    const key = (req.params as Record<string, string>)[0];
+export function registerStorageProxy(app: FastifyInstance) {
+  app.get<{ Params: { "*": string } }>("/manus-storage/*", async (req, res) => {
+    const key = req.params["*"];
     if (!key) {
-      res.status(400).send("Missing storage key");
-      return;
+      return res.code(400).send("Missing storage key");
     }
 
     if (!ENV.forgeApiUrl || !ENV.forgeApiKey) {
-      res.status(500).send("Storage proxy not configured");
-      return;
+      return res.code(500).send("Storage proxy not configured");
     }
 
     try {
@@ -28,21 +26,19 @@ export function registerStorageProxy(app: Express) {
       if (!forgeResp.ok) {
         const body = await forgeResp.text().catch(() => "");
         console.error(`[StorageProxy] forge error: ${forgeResp.status} ${body}`);
-        res.status(502).send("Storage backend error");
-        return;
+        return res.code(502).send("Storage backend error");
       }
 
       const { url } = (await forgeResp.json()) as { url: string };
       if (!url) {
-        res.status(502).send("Empty signed URL from backend");
-        return;
+        return res.code(502).send("Empty signed URL from backend");
       }
 
-      res.set("Cache-Control", "no-store");
-      res.redirect(307, url);
+      res.header("Cache-Control", "no-store");
+      return res.redirect(url, 307);
     } catch (err) {
       console.error("[StorageProxy] failed:", err);
-      res.status(502).send("Storage proxy error");
+      return res.code(502).send("Storage proxy error");
     }
   });
 }

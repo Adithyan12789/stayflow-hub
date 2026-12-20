@@ -1,15 +1,14 @@
-import type { Request, Response } from "express";
 import { sdk } from "./_core/sdk";
-import { cleanupAbandonedBookings } from "./mongodb";
+import { cleanupAbandonedBookings } from "./repositories";
 
-export async function cleanupPendingBookingsHandler(req: Request, res: Response) {
+export async function cleanupPendingBookingsHandler(req: import("fastify").FastifyRequest, res: import("fastify").FastifyReply) {
   try {
     const user = await sdk.authenticateRequest(req);
-    if (!user.isCron) return res.status(403).json({ error: "cron-only" });
+    if (!user.isCron) return res.code(403).send({ error: "cron-only" });
     const result = await cleanupAbandonedBookings(30 * 60 * 1000);
-    return res.json({ ok: true, ...result });
+    return res.send({ ok: true, ...result });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Cleanup failed";
-    return res.status(500).json({ error: message, timestamp: new Date().toISOString() });
+    return res.code(500).send({ error: message, timestamp: new Date().toISOString() });
   }
 }

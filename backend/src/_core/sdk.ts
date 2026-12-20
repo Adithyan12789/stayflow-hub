@@ -1,8 +1,8 @@
-import { AXIOS_TIMEOUT_MS, COOKIE_NAME, ONE_YEAR_MS, decodeOAuthState } from "@shared/const";
+import { AXIOS_TIMEOUT_MS, COOKIE_NAME, SESSION_LIFETIME_MS, decodeOAuthState } from "@shared/const";
 import { ForbiddenError } from "@shared/_core/errors";
 import axios, { type AxiosInstance } from "axios";
 import { parse as parseCookieHeader } from "cookie";
-import type { Request } from "express";
+import type { FastifyRequest } from "fastify";
 import { SignJWT, jwtVerify } from "jose";
 import type { User } from "../../drizzle/schema";
 import * as db from "../db";
@@ -30,12 +30,7 @@ const GET_USER_INFO_WITH_JWT_PATH = `/webdev.v1.WebDevAuthPublicService/GetUserI
 
 class OAuthService {
   constructor(private client: ReturnType<typeof axios.create>) {
-    console.log("[OAuth] Initialized with baseURL:", ENV.oAuthServerUrl);
-    if (!ENV.oAuthServerUrl) {
-      console.error(
-        "[OAuth] ERROR: OAUTH_SERVER_URL is not configured! Set OAUTH_SERVER_URL environment variable."
-      );
-    }
+    if (ENV.oAuthServerUrl) console.log("[OAuth] Initialized with configured provider.");
   }
 
   private decodeState(state: string): string {
@@ -182,7 +177,7 @@ class SDKServer {
     options: { expiresInMs?: number } = {}
   ): Promise<string> {
     const issuedAt = Date.now();
-    const expiresInMs = options.expiresInMs ?? ONE_YEAR_MS;
+    const expiresInMs = options.expiresInMs ?? SESSION_LIFETIME_MS;
     const expirationSeconds = Math.floor((issuedAt + expiresInMs) / 1000);
     const secretKey = this.getSessionSecret();
 
@@ -255,7 +250,33 @@ class SDKServer {
     } as GetUserInfoWithJwtResponse;
   }
 
-  async authenticateRequest(req: Request): Promise<AuthenticatedUser> {
+  async authenticateRequest(req: Pick<FastifyRequest, "headers">): Promise<AuthenticatedUser> {
+    const authHeader = req.headers.authorization;
+    if (typeof authHeader === "string" && authHeader.startsWith("Bearer ")) {
+      const accessToken = authHeader.slice(7);
+      if (ENV.supabaseUrl && ENV.supabaseAnonKey) {
+        const response = await fetch(`${ENV.supabaseUrl.replace(/\/$/, "")}/auth/v1/user`, {
+          headers: { apikey: ENV.supabaseAnonKey, Authorization: `Bearer ${accessToken}` },
+        });
+        if (!response.ok) throw ForbiddenError("Invalid Supabase session");
+        const authUser = await response.json() as { id?: string; email?: string; user_metadata?: { name?: string; full_name?: string } };
+        if (!authUser.id) throw ForbiddenError("Supabase session has no user id");
+        const signedInAt = new Date();
+        const name = authUser.user_metadata?.full_name ?? authUser.user_metadata?.name ?? authUser.email ?? "";
+        let user = await db.getUserByOpenId(authUser.id);
+        if (!user && authUser.email) user = await db.linkUserToExternalIdentity(authUser.email, authUser.id);
+        if (!user) {
+          await db.upsertUser({ openId: authUser.id, name, email: authUser.email ?? null, loginMethod: "supabase", lastSignedIn: signedInAt });
+          user = await db.getUserByOpenId(authUser.id);
+        } else {
+          await db.upsertUser({ openId: authUser.id, name: user.name ?? name, email: authUser.email ?? user.email, loginMethod: "supabase", lastSignedIn: signedInAt });
+          user = await db.getUserByOpenId(authUser.id);
+        }
+        if (!user) throw ForbiddenError("User not found");
+        return user;
+      }
+    }
+
     // 1. Prefer the session cookie (regular OAuth login).
     const cookies = this.parseCookies(req.headers.cookie);
     let sessionToken = cookies.get(COOKIE_NAME);

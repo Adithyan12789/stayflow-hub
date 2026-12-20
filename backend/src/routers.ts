@@ -1,7 +1,7 @@
 import { COOKIE_NAME } from "@shared/const";
 import { getSessionCookieOptions } from "./_core/cookies";
 import { systemRouter } from "./_core/systemRouter";
-import { protectedProcedure, publicProcedure, router } from "./_core/trpc";
+import { adminProcedure, protectedProcedure, publicProcedure, router } from "./_core/trpc";
 import {
   createCatalogProperty,
   deleteCatalogProperty,
@@ -20,7 +20,8 @@ import {
   updateUserProfile,
   listHostProperties,
   listHostBookingRequests,
-} from "./mongodb";
+  recordPayment,
+} from "./repositories";
 import { z } from "zod";
 import { createRazorpayOrder, createRazorpayRefund, fetchOrder, fetchPayment, inrToPaise, verifyRazorpayPaymentSignature } from "./razorpay";
 
@@ -31,7 +32,7 @@ export const appRouter = router({
     me: publicProcedure.query(opts => opts.ctx.user),
     logout: publicProcedure.mutation(({ ctx }) => {
       const cookieOptions = getSessionCookieOptions(ctx.req);
-      ctx.res.clearCookie(COOKIE_NAME, { ...cookieOptions, maxAge: -1 });
+      (ctx.res as typeof ctx.res & { clearCookie(name: string, options: Record<string, unknown>): unknown }).clearCookie(COOKIE_NAME, { ...cookieOptions, maxAge: 0 });
       return {
         success: true,
       } as const;
@@ -42,12 +43,12 @@ export const appRouter = router({
   profileUpdate: protectedProcedure.input(z.object({ displayName: z.string().min(1).max(80).optional(), avatarDataUrl: z.string().max(4000000).optional(), payoutMethod: z.enum(["Bank transfer", "UPI", "PayPal"]).optional(), payoutAccount: z.string().max(160).optional(), propertyPhotoUrls: z.array(z.string().url()).max(12).optional() })).mutation(({ ctx, input }) => updateUserProfile(ctx.user.id, input)),
   hostOnboardingCreate: protectedProcedure.input(z.object({ name: z.string().min(1), location: z.string().min(1), type: z.string().min(1), rooms: z.number().int().positive(), price: z.number().nonnegative(), description: z.string().optional() })).mutation(({ ctx, input }) => createCatalogProperty({ ...input, ownerId: ctx.user.id, status: "setup", occupancy: 0, revenue: "—" })),
   hostDashboardData: protectedProcedure.query(({ ctx }) => Promise.all([listHostProperties(ctx.user.id), listHostBookingRequests(ctx.user.id)]).then(([properties, requests]) => ({ properties, requests }))),
-  hostBookingDecision: protectedProcedure.input(z.object({ id: z.string().min(1), decision: z.enum(["Confirmed", "Cancelled"]) })).mutation(({ input }) => updateBooking(input.id, { status: input.decision })),
-  hostPropertyUpdate: protectedProcedure.input(z.object({ id: z.string().min(1), data: z.object({ name: z.string().min(1).optional(), location: z.string().min(1).optional(), status: z.enum(["live", "setup", "paused"]).optional(), type: z.string().optional(), rooms: z.number().int().positive().optional(), price: z.number().nonnegative().optional(), description: z.string().optional() }) })).mutation(({ input }) => updateCatalogProperty(input.id, input.data)),
-  hostPropertyArchive: protectedProcedure.input(z.object({ id: z.string().min(1) })).mutation(({ input }) => updateCatalogProperty(input.id, { status: "paused" })),
+  hostBookingDecision: protectedProcedure.input(z.object({ id: z.string().min(1), decision: z.enum(["Confirmed", "Cancelled"]) })).mutation(({ ctx, input }) => updateBooking(input.id, { status: input.decision }, ctx.user.id)),
+  hostPropertyUpdate: protectedProcedure.input(z.object({ id: z.string().min(1), data: z.object({ name: z.string().min(1).optional(), location: z.string().min(1).optional(), status: z.enum(["live", "setup", "paused"]).optional(), type: z.string().optional(), rooms: z.number().int().positive().optional(), price: z.number().nonnegative().optional(), description: z.string().optional() }) })).mutation(({ ctx, input }) => updateCatalogProperty(input.id, input.data, ctx.user.id)),
+  hostPropertyArchive: protectedProcedure.input(z.object({ id: z.string().min(1) })).mutation(({ ctx, input }) => updateCatalogProperty(input.id, { status: "paused" }, ctx.user.id)),
 
-  propertyCatalog: publicProcedure.query(() => listCatalogProperties()),
-  propertyCreate: publicProcedure
+  propertyCatalog: protectedProcedure.query(({ ctx }) => ctx.user.role === "admin" ? listCatalogProperties() : listHostProperties(ctx.user.id)),
+  propertyCreate: adminProcedure
     .input(z.object({
       name: z.string().min(1),
       location: z.string().min(1),
@@ -60,7 +61,7 @@ export const appRouter = router({
       description: z.string().optional(),
     }))
     .mutation(({ input }) => createCatalogProperty(input)),
-  propertyUpdate: publicProcedure
+  propertyUpdate: adminProcedure
     .input(z.object({
       id: z.string().min(1),
       data: z.object({
@@ -76,12 +77,12 @@ export const appRouter = router({
       }),
     }))
     .mutation(({ input }) => updateCatalogProperty(input.id, input.data)),
-  propertyDelete: publicProcedure
+  propertyDelete: adminProcedure
     .input(z.object({ id: z.string().min(1) }))
     .mutation(({ input }) => deleteCatalogProperty(input.id)),
-  rooms: publicProcedure.query(() => listRooms()),
-  bookings: publicProcedure.query(() => listBookings()),
-  bookingCreate: publicProcedure
+  rooms: protectedProcedure.query(() => listRooms()),
+  bookings: adminProcedure.query(() => listBookings()),
+  bookingCreate: adminProcedure
     .input(z.object({
       guest: z.string().min(1),
       email: z.string().email().optional(),
@@ -138,7 +139,10 @@ export const appRouter = router({
       if (!verifyRazorpayPaymentSignature(input.orderId, input.paymentId, input.signature)) throw new Error("Razorpay payment signature verification failed");
       const payment = await fetchPayment(input.paymentId);
       if (payment.order_id !== input.orderId || payment.status !== "captured") throw new Error("Payment has not been captured");
-      return updateBooking(input.bookingId, { providerPaymentId: input.paymentId, paymentStatus: "Paid", status: "Confirmed", refundStatus: "Not eligible" });
+      if (payment.amount !== booking.amountInPaise) throw new Error("Captured payment amount does not match this booking");
+      const updated = await updateBooking(input.bookingId, { providerPaymentId: input.paymentId, paymentStatus: "Paid", status: "Confirmed", refundStatus: "Not eligible" });
+      if (updated?.id) await recordPayment(updated.id, "razorpay", input.paymentId, payment.amount, "Paid");
+      return updated;
     }),
   // TODO: add feature routers here, e.g.
   // todo: router({

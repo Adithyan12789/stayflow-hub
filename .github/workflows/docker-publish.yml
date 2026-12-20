@@ -9,11 +9,37 @@ permissions:
   packages: write
 
 jobs:
-  build-and-push: 
+  build-and-push:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+
+      - name: Install backend dependencies
+        run: npm ci
+        working-directory: backend
+
+      - name: Type check and build backend
+        run: npm run build
+        working-directory: backend
+
+      - name: Run offline backend tests
+        run: npm run test:ci
+        working-directory: backend
+
+      - name: Build frontend
+        run: npm ci && npm run build:check
+        working-directory: frontend
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
 
       - name: Log in to GitHub Container Registry
         uses: docker/login-action@v3
@@ -38,6 +64,9 @@ jobs:
           context: .
           file: frontend/Dockerfile
           push: true
+          build-args: |
+            NEXT_PUBLIC_SUPABASE_URL=${{ secrets.SUPABASE_URL }}
+            NEXT_PUBLIC_SUPABASE_ANON_KEY=${{ secrets.SUPABASE_ANON_KEY }}
           tags: |
             ghcr.io/adithyan12789/stayflow-frontend:latest
             ghcr.io/adithyan12789/stayflow-frontend:${{ github.sha }}
